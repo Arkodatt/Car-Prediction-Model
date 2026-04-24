@@ -1,0 +1,213 @@
+"""
+predict.py
+----------
+Exposes a clean predict_price() function that the Streamlit app
+(and any other consumer) can import directly.
+
+Usage (standalone CLI):
+    python src/predict.py \
+        --insurance "Comprehensive" \
+        --fuel "Petrol" \
+        --kms 45000 \
+        --ownership "First Owner" \
+        --transmission "Manual"
+"""
+
+import os
+import pickle
+import argparse
+import logging
+
+# Re-use the encoding maps defined in train_model so there is a
+# single source of truth for category → integer mappings.
+from train_model import (
+    INSURANCE_MAP,
+    FUEL_MAP,
+    OWNERSHIP_MAP,
+    TRANSMISSION_MAP,
+    FEATURE_COLS,
+)
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Path
+# ---------------------------------------------------------------------------
+BASE_DIR   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL_PATH = os.path.join(BASE_DIR, "models", "final_model.pkl")
+
+# ---------------------------------------------------------------------------
+# Model loader (cached at module level so repeated calls are cheap)
+# ---------------------------------------------------------------------------
+_model = None
+
+
+def _load_model(path: str = MODEL_PATH):
+    """Load and cache the pickled model."""
+    global _model
+    if _model is None:
+        if not os.path.exists(path):
+            raise FileNotFoundError(
+                f"Model file not found at {path}. "
+                "Run `python src/train_model.py` first."
+            )
+        with open(path, "rb") as f:
+            _model = pickle.load(f)
+        logger.info("Model loaded from %s", path)
+    return _model
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+def predict_price(input_data: dict) -> int:
+    """
+    Predict car resale price in Rupees (₹).
+
+    Parameters
+    ----------
+    input_data : dict
+        Expected keys (case-sensitive strings):
+            - insurance_validity : str
+                One of: "Comprehensive", "Third Party insurance",
+                        "Zero Dep", "Not Available", "Third Party"
+            - fuel_type          : str
+                One of: "Petrol", "Diesel", "CNG"
+            - kms_driven         : int  (total kilometres driven)
+            - ownership          : str
+                One of: "First Owner", "Second Owner", "Third Owner",
+                        "Fourth Owner", "Fifth Owner"
+            - transmission       : str
+                One of: "Manual", "Automatic"
+
+    Returns
+    -------
+    int
+        Predicted price in Indian Rupees (₹).
+
+    Raises
+    ------
+    KeyError
+        If any categorical value is not in the encoding map.
+    ValueError
+        If kms_driven is not convertible to int, or any required key is missing.
+
+    Examples
+    --------
+    >>> result = predict_price({
+    ...     "insurance_validity": "Comprehensive",
+    ...     "fuel_type":          "Petrol",
+    ...     "kms_driven":         45000,
+    ...     "ownership":          "First Owner",
+    ...     "transmission":       "Manual",
+    ... })
+    >>> print(f"Predicted price: ₹{result:,}")
+    """
+    # --- Validate required keys ---
+    required = {
+        "insurance_validity", "fuel_type",
+        "kms_driven", "ownership", "transmission",
+    }
+    missing = required - set(input_data.keys())
+    if missing:
+        raise ValueError(f"Missing required input keys: {missing}")
+
+    # --- Encode categoricals ---
+    try:
+        insurance = INSURANCE_MAP[input_data["insurance_validity"]]
+    except KeyError:
+        raise KeyError(
+            f"Unknown insurance_validity: '{input_data['insurance_validity']}'. "
+            f"Valid values: {list(INSURANCE_MAP)}"
+        )
+
+    try:
+        fuel = FUEL_MAP[input_data["fuel_type"]]
+    except KeyError:
+        raise KeyError(
+            f"Unknown fuel_type: '{input_data['fuel_type']}'. "
+            f"Valid values: {list(FUEL_MAP)}"
+        )
+
+    try:
+        ownership = OWNERSHIP_MAP[input_data["ownership"]]
+    except KeyError:
+        raise KeyError(
+            f"Unknown ownership: '{input_data['ownership']}'. "
+            f"Valid values: {list(OWNERSHIP_MAP)}"
+        )
+
+    try:
+        transmission = TRANSMISSION_MAP[input_data["transmission"]]
+    except KeyError:
+        raise KeyError(
+            f"Unknown transmission: '{input_data['transmission']}'. "
+            f"Valid values: {list(TRANSMISSION_MAP)}"
+        )
+
+    try:
+        kms = int(input_data["kms_driven"])
+    except (ValueError, TypeError) as exc:
+        raise ValueError(
+            f"kms_driven must be an integer, got: {input_data['kms_driven']!r}"
+        ) from exc
+
+    # --- Build feature vector (order must match FEATURE_COLS) ---
+    # FEATURE_COLS = ['insurance_validity','fuel_type','kms_driven','ownsership','transmission']
+    features = [[insurance, fuel, kms, ownership, transmission]]
+
+    # --- Predict ---
+    model  = _load_model()
+    price_lakhs = model.predict(features)[0]
+
+    # Convert lakhs → rupees and return as int
+    price_rupees = int(price_lakhs * 100_000)
+    return price_rupees
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Predict car resale price from command line."
+    )
+    p.add_argument("--insurance",     required=True,
+                   help="Insurance type, e.g. 'Comprehensive'")
+    p.add_argument("--fuel",          required=True,
+                   help="Fuel type, e.g. 'Petrol'")
+    p.add_argument("--kms",           required=True, type=int,
+                   help="Kilometres driven, e.g. 45000")
+    p.add_argument("--ownership",     required=True,
+                   help="Ownership, e.g. 'First Owner'")
+    p.add_argument("--transmission",  required=True,
+                   help="Transmission type, e.g. 'Manual'")
+    return p
+
+
+def main():
+    args = _build_parser().parse_args()
+
+    input_data = {
+        "insurance_validity": args.insurance,
+        "fuel_type":          args.fuel,
+        "kms_driven":         args.kms,
+        "ownership":          args.ownership,
+        "transmission":       args.transmission,
+    }
+
+    price = predict_price(input_data)
+    print(f"\n  Predicted car resale price: ₹{price:,}\n")
+
+
+if __name__ == "__main__":
+    main()

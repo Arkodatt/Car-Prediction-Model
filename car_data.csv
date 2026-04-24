@@ -1,0 +1,275 @@
+{
+ "nbformat": 4,
+ "nbformat_minor": 5,
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python",
+   "version": "3.10.0"
+  }
+ },
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "title",
+   "source": [
+    "# \ud83d\ude97 Car Resale Price Prediction \u2014 EDA & Model Training\n",
+    "\n",
+    "This notebook covers:\n",
+    "1. Data loading & inspection\n",
+    "2. Exploratory Data Analysis (EDA)\n",
+    "3. Feature engineering & encoding\n",
+    "4. Model comparison (Linear Regression, KNN, SVM)\n",
+    "5. Model serialisation"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "s1",
+   "source": [
+    "## 1. Imports & Data Loading"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "imports",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "import pandas as pd\n",
+    "import numpy as np\n",
+    "import matplotlib.pyplot as plt\n",
+    "import seaborn as sns\n",
+    "import pickle\n",
+    "import warnings\n",
+    "warnings.filterwarnings('ignore')\n",
+    "\n",
+    "from sklearn.linear_model import LinearRegression\n",
+    "from sklearn.neighbors import KNeighborsRegressor\n",
+    "from sklearn.svm import SVR\n",
+    "from sklearn.model_selection import train_test_split, cross_val_score\n",
+    "from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score\n",
+    "\n",
+    "sns.set_theme(style='whitegrid', palette='muted')\n",
+    "pd.set_option('display.max_columns', 20)\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "load",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "df = pd.read_csv('../data/car_data.csv')\n",
+    "print(f'Shape: {df.shape}')\n",
+    "df.head()\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "s2",
+   "source": [
+    "## 2. Data Inspection"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "info",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "df.info()\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "desc",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "df.describe()\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "nulls",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "print('Missing values:\\n', df.isnull().sum())\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "s3",
+   "source": [
+    "## 3. Exploratory Data Analysis"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "price-dist",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "fig, axes = plt.subplots(2, 2, figsize=(13, 9))\n",
+    "fig.suptitle('Car Dataset \u2014 EDA Overview', fontsize=15, fontweight='bold')\n",
+    "\n",
+    "# Price distribution\n",
+    "axes[0, 0].hist(df['price(in lakhs)'].dropna(), bins=40, color='steelblue', edgecolor='white')\n",
+    "axes[0, 0].set_title('Price Distribution (Lakhs \u20b9)')\n",
+    "axes[0, 0].set_xlabel('Price (Lakhs)')\n",
+    "\n",
+    "# Fuel type vs price\n",
+    "sns.boxplot(data=df, x='fuel_type', y='price(in lakhs)', ax=axes[0, 1])\n",
+    "axes[0, 1].set_title('Price by Fuel Type')\n",
+    "\n",
+    "# KMs driven vs price\n",
+    "axes[1, 0].scatter(df['kms_driven'], df['price(in lakhs)'], alpha=0.3, s=15, color='coral')\n",
+    "axes[1, 0].set_title('Kms Driven vs Price')\n",
+    "axes[1, 0].set_xlabel('Kms Driven')\n",
+    "\n",
+    "# Ownership vs price\n",
+    "sns.boxplot(data=df, x='ownsership', y='price(in lakhs)', ax=axes[1, 1])\n",
+    "axes[1, 1].set_title('Price by Ownership')\n",
+    "axes[1, 1].tick_params(axis='x', rotation=20)\n",
+    "\n",
+    "plt.tight_layout()\n",
+    "plt.savefig('../outputs/plots.png', dpi=150, bbox_inches='tight')\n",
+    "plt.show()\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "value-counts",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "for col in ['insurance_validity', 'fuel_type', 'transmission', 'ownsership']:\n",
+    "    print(f'\\n{col}:\\n', df[col].value_counts())\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "s4",
+   "source": [
+    "## 4. Feature Engineering & Encoding"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "encode",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "INSURANCE_MAP   = {'Comprehensive': 0, 'Third Party insurance': 1, 'Zero Dep': 2,\n",
+    "                   'Not Available': 3, 'Third Party': 4}\n",
+    "FUEL_MAP        = {'Petrol': 0, 'Diesel': 1, 'CNG': 2}\n",
+    "OWNERSHIP_MAP   = {'First Owner': 1, 'Second Owner': 2, 'Third Owner': 3,\n",
+    "                   'Fourth Owner': 4, 'Fifth Owner': 5}\n",
+    "TRANSMISSION_MAP = {'Manual': 0, 'Automatic': 1}\n",
+    "\n",
+    "df['insurance_validity'] = df['insurance_validity'].map(INSURANCE_MAP)\n",
+    "df['fuel_type']          = df['fuel_type'].map(FUEL_MAP)\n",
+    "df['ownsership']         = df['ownsership'].map(OWNERSHIP_MAP)\n",
+    "df['transmission']       = df['transmission'].map(TRANSMISSION_MAP)\n",
+    "\n",
+    "df.dropna(subset=['insurance_validity','fuel_type','kms_driven','ownsership','transmission','price(in lakhs)'], inplace=True)\n",
+    "print('Clean shape:', df.shape)\n",
+    "df.head()\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "split",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "FEATURE_COLS = ['insurance_validity', 'fuel_type', 'kms_driven', 'ownsership', 'transmission']\n",
+    "TARGET_COL   = 'price(in lakhs)'\n",
+    "\n",
+    "X = df[FEATURE_COLS].astype(float)\n",
+    "y = df[TARGET_COL].astype(float)\n",
+    "\n",
+    "X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)\n",
+    "print(f'Train: {X_train.shape}  |  Test: {X_test.shape}')\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "s5",
+   "source": [
+    "## 5. Model Comparison"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "compare",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "models = {\n",
+    "    'Linear Regression': LinearRegression(),\n",
+    "    'KNN-3':             KNeighborsRegressor(n_neighbors=3),\n",
+    "    'SVM-Poly':          SVR(kernel='poly'),\n",
+    "}\n",
+    "\n",
+    "results = []\n",
+    "for name, model in models.items():\n",
+    "    model.fit(X_train, y_train)\n",
+    "    y_pred = model.predict(X_test)\n",
+    "    r2   = r2_score(y_test, y_pred)\n",
+    "    mae  = mean_absolute_error(y_test, y_pred)\n",
+    "    rmse = np.sqrt(mean_squared_error(y_test, y_pred))\n",
+    "    cv   = cross_val_score(model, X, y, cv=5, scoring='r2').mean()\n",
+    "    results.append({'Model': name, 'R\u00b2': round(r2,4), 'MAE': round(mae,4),\n",
+    "                    'RMSE': round(rmse,4), 'CV R\u00b2': round(cv,4)})\n",
+    "    print(f'{name:<22} R\u00b2={r2:.4f}  MAE={mae:.4f}  CV-R\u00b2={cv:.4f}')\n",
+    "\n",
+    "results_df = pd.DataFrame(results).set_index('Model')\n",
+    "results_df\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "id": "s6",
+   "source": [
+    "## 6. Save Best Model (KNN-3)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "metadata": {},
+   "id": "save",
+   "outputs": [],
+   "execution_count": null,
+   "source": [
+    "best_model = models['KNN-3']\n",
+    "with open('../models/final_model.pkl', 'wb') as f:\n",
+    "    pickle.dump(best_model, f)\n",
+    "print('Model saved to models/final_model.pkl')\n"
+   ]
+  }
+ ]
+}
